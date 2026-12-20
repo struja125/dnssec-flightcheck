@@ -1,89 +1,94 @@
 # DNSSEC FlightCheck
 
-**Provera i popravljanje DNSSEC rollover planova pre primene u stvarnoj DNS zoni.**
+**Check and fix DNSSEC rollover plans before applying them to a real DNS zone.**
 
-FlightCheck analizira predložene trenutke objavljivanja, zamene i uklanjanja DNSSEC ključeva (KSK/ZSK). Uzima u obzir keširane DS/DNSKEY zapise, DNSSEC potpise, TTL-ove, kašnjenja propagacije i ponašanje resolvera. Prikazuje **kada i zašto** može nastati `SERVFAIL`, predlaže bezbedniji raspored i omogućava proveru u izolovanoj laboratoriji.
+FlightCheck analyzes the proposed times for publishing, swapping and removing DNSSEC keys (KSK/ZSK). It takes into account cached DS/DNSKEY records, DNSSEC signatures, TTLs, propagation delays and resolver behavior. It shows **when and why** `SERVFAIL` can occur, suggests a safer schedule, and lets you verify it in an isolated lab.
 
-Program **ne menja javni DNS**, ne zahteva privatne ključeve postojeće zone i nije alat za automatsko izvršavanje rollover-a u produkciji.
+The program **does not change public DNS**, does not need the private keys of an existing zone, and is not a tool for executing rollovers automatically in production.
 
-> **Licenca:** MIT, pogledajte [LICENSE](LICENSE).
+> **License:** MIT, see [LICENSE](LICENSE).
 >
-> **Napomena:** delovi koda napisani su uz pomoć AI alata. Softver se daje „takav kakav jeste“, bez garancije, i koristi se na sopstvenu odgovornost. Pogledajte [DISCLAIMER.md](DISCLAIMER.md) i spisak korišćenih open source komponenti u [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+> **Note:** parts of the code were written with the help of AI tools. The software is provided "as is", without warranty, and is used at your own risk. See [DISCLAIMER.md](DISCLAIMER.md) and the list of open source components used in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-> **Za prvi put:** dovoljno je instalirati Python i izvršiti poglavlje [Prvi test za 2 minuta](#3-prvi-test-za-2-minuta-bez-docker-a). Za pravi mrežni demo sa Unbound/BIND resolverima instalirajte i Docker.
+> **First time:** installing Python and following [First test in 2 minutes](#3-first-test-in-2-minutes--without-docker) is enough. For a real network demo with Unbound/BIND resolvers, also install Docker. For the shortest path through the whole workflow, see [QUICKSTART.md](QUICKSTART.md).
 
-## Sadržaj
+## Contents
 
-1. [Šta projekat omogućava](#1-šta-projekat-omogućava)
-2. [Preduslovi i instalacija](#2-preduslovi-i-instalacija)
-3. [Prvi test za 2 minuta — bez Docker-a](#3-prvi-test-za-2-minuta-bez-docker-a)
-4. [Pokretanje Docker laboratorije sa četiri resolvera](#4-pokretanje-docker-laboratorije-sa-četiri-resolvera)
-5. [Snapshot: obični DNS upiti ili AXFR](#5-snapshot-obični-dns-upiti-ili-axfr)
-6. [Generisanje ZSK/KSK plana iz snapshot-a](#6-generisanje-zskksk-plana-iz-snapshot-a)
-7. [Testiranje namerno lošeg plana i automatska ispravka](#7-testiranje-namerno-lošeg-plana-i-automatska-ispravka)
-8. [Izvršavanje plana dobijenog iz snapshot-a u Docker-u](#8-izvršavanje-plana-dobijenog-iz-snapshot-a-u-docker-u)
-9. [Sopstvena zona i administratorski ulazi](#9-sopstvena-zona-i-administratorski-ulazi)
-10. [Testovi, rezultati i izlazni kodovi](#10-testovi-rezultati-i-izlazni-kodovi)
-11. [Najčešće greške i rešenja](#11-najčešće-greške-i-rešenja)
-12. [Struktura projekta, ograničenja i bezbednost](#12-struktura-projekta-ograničenja-i-bezbednost)
+1. [What the project does](#1-what-the-project-does)
+2. [Requirements and installation](#2-requirements-and-installation)
+3. [First test in 2 minutes — without Docker](#3-first-test-in-2-minutes--without-docker)
+4. [Running the Docker lab with four resolvers](#4-running-the-docker-lab-with-four-resolvers)
+5. [Snapshot: ordinary DNS queries or AXFR](#5-snapshot-ordinary-dns-queries-or-axfr)
+6. [Generating a ZSK/KSK plan from a snapshot](#6-generating-a-zskksk-plan-from-a-snapshot)
+7. [Testing a deliberately bad plan and the automatic fix](#7-testing-a-deliberately-bad-plan-and-the-automatic-fix)
+8. [Running a plan built from a snapshot in Docker](#8-running-a-plan-built-from-a-snapshot-in-docker)
+9. [Your own zone and administrator inputs](#9-your-own-zone-and-administrator-inputs)
+10. [Tests, results and exit codes](#10-tests-results-and-exit-codes)
+11. [Common errors and solutions](#11-common-errors-and-solutions)
+12. [Project structure, limitations and security](#12-project-structure-limitations-and-security)
 
 ---
 
-## 1. Šta projekat omogućava
+## 1. What the project does
 
-| Režim | Komanda / alat | Namena |
+| Mode | Command / tool | Purpose |
 |---|---|---|
-| Analiza postojećeg plana | `flightcheck check` | Da li raspored može dovesti do DNSSEC grešaka? |
-| Automatska ispravka | `flightcheck fix` | Predlog bezbednijeg vremena za pojedine korake. |
-| Brzi lokalni eksperiment | `flightcheck lab` | Provera modela u ugrađenoj laboratoriji, bez Docker-a. |
-| Običan snapshot | `flightcheck snapshot` | Prikupljanje odabranih zapisa iz autoritativnih DNS odgovora. |
-| Potpuniji snapshot preko AXFR-a | `flightcheck snapshot --axfr` | Prenos cele potpisane zone preko TCP-a, ako server dozvoljava. |
-| Automatski plan iz snapshot-a | `flightcheck plan` | Predlog KSK ili ZSK rollover rasporeda. |
-| Mrežni eksperiment | `docker compose` | Stvarni DNS upiti ka Unbound, BIND i dva emulirana resolvera. |
+| Analyze an existing plan | `flightcheck check` | Can the schedule cause DNSSEC failures? |
+| Automatic fix | `flightcheck fix` | Suggests safer times for individual steps. |
+| Quick local experiment | `flightcheck lab` | Checks the model in the built-in lab, without Docker. |
+| Ordinary snapshot | `flightcheck snapshot` | Collects selected records from authoritative DNS answers. |
+| Fuller snapshot via AXFR | `flightcheck snapshot --axfr` | Transfers the whole signed zone over TCP, if the server allows it. |
+| Automatic plan from a snapshot | `flightcheck plan` | Suggests a KSK or ZSK rollover schedule. |
+| Network experiment | `docker compose` | Real DNS queries to Unbound, BIND and two emulated resolvers. |
 
-**Dva glavna toka rada:**
+**Two main workflows:**
 
 ```text
-A) Već postoji plan:
-   plan.yaml -> check -> fix -> check -> Docker laboratorija -> HTML/JSON
+A) A plan already exists:
+   plan.yaml -> check -> fix -> check -> Docker lab -> HTML/JSON
 
-B) Plan pravimo iz trenutnog stanja:
-   stabilna DNS mreža -> snapshot (DNS ili AXFR)
-      -> inputs.yaml (namera administratora)
-      -> plan -> check / fix -> Docker laboratorija -> HTML/JSON
+B) We build the plan from the current state:
+   stable DNS network -> snapshot (DNS or AXFR)
+      -> inputs.yaml (administrator's intent)
+      -> plan -> check / fix -> Docker lab -> HTML/JSON
 ```
 
-**Važna razlika:** snapshot opisuje stanje zone *sada*; `inputs.yaml` govori *koji ključ želimo da zamenimo* i koje pretpostavke koristimo; YAML rollover plan sadrži *konkretna vremena budućih promena*. AXFR ne izvršava promene i sam po sebi ne daje željeni raspored.
+**Important difference:** a snapshot describes the state of the zone *now*; `inputs.yaml` says *which key we want to replace* and which assumptions we use; the YAML rollover plan contains *the concrete times of future changes*. AXFR does not make any changes and does not by itself give the desired schedule.
 
 ---
 
-## 2. Preduslovi i instalacija
+## 2. Requirements and installation
 
-### 2.1. Šta je potrebno?
+### 2.1. What do you need?
 
-- **Python 3.10 ili noviji** (preporučen Python **3.12**, jer ga koristi i Docker slika projekta).
-- **pip** i **venv** za Python okruženje.
-- **Docker Desktop** na Windows-u ili **Docker Engine + Docker Compose v2 plugin** na Linux-u — samo za Docker demonstracije.
-- Internet za preuzimanje Pythona, paketa i Docker slika. Izolovana Docker laboratorija se zatim izvršava bez izlaska na internet.
-- Terminal: **Windows PowerShell** ili **Linux bash**. Kod svih komandi ispod je označeno iz kog foldera se pokreću.
+- **Python 3.10 or newer** (Python **3.12** is recommended, because the project's Docker image uses it).
+- **pip** and **venv** for the Python environment.
+- **Docker Desktop** on Windows or **Docker Engine + the Docker Compose v2 plugin** on Linux — only for the Docker demos.
+- Internet access to download Python, packages and Docker images. The isolated Docker lab then runs without Internet access.
+- A terminal: **Windows PowerShell** or **Linux bash**. Each command below says which folder to run it from.
 
-Python biblioteke koje projekat koristi već su deklarisane u `pyproject.toml`:
+The Python libraries the project uses are already declared in `pyproject.toml`:
 
-| Biblioteka | Uloga |
+| Library | Role |
 |---|---|
-| `dnspython >= 2.6` | DNS upiti i AXFR preko TCP-a |
-| `cryptography >= 42` | DNSSEC ključevi i potpisi u laboratoriji |
-| `PyYAML >= 6` | Učitavanje i snimanje YAML fajlova |
-| `pytest >= 8` | Automatizovani testovi (opciono, uključeno u uputstvu) |
-| `zstandard >= 0.22` | Opciona zavisnost za dodatne `real` alate; nije potrebna za Docker demo |
+| `dnspython >= 2.6` | DNS queries and AXFR over TCP |
+| `cryptography >= 42` | DNSSEC keys and signatures in the lab |
+| `PyYAML >= 6` | Reading and writing YAML files |
+| `pytest >= 8` | Automated tests (optional, included in this guide) |
+| `zstandard >= 0.22` | Optional dependency for the extra `real` tools; not needed for the Docker demo |
 
-**Ne treba ručno instalirati svaku biblioteku.** Komanda `pip install -e ".[test]"` instalira osnovne zavisnosti i `pytest`.
+**You do not need to install each library by hand.** The command `pip install -e ".[test]"` installs the core dependencies and `pytest`.
 
-### 2.2. Preuzimanje projekta i izbor foldera
+### 2.2. Getting the project and choosing the folder
 
-Preuzmite/raspakujte ZIP projekta. U ovom uputstvu koristi se verzija **`dnssec-flightcheck-real-resolvers3`** (bez razmaka pre broja `3`).
+Clone the repository (or download it as a ZIP from GitHub and unpack it):
 
-Otvorite terminal u **glavnom folderu projekta**, tj. onom u kojem se vide:
+```bash
+git clone https://github.com/struja125/dnssec-flightcheck.git
+cd dnssec-flightcheck
+```
+
+Open a terminal in the **project's root folder**, the one that contains:
 
 ```text
 README.md
@@ -94,15 +99,15 @@ tests/
 lab/docker/
 ```
 
-Sve Python komande (`python -m flightcheck ...`) izvršavaju se **iz tog glavnog foldera**, osim kada eksplicitno piše drugačije. Docker Compose komande se izvršavaju iz **`lab/docker`**.
+All Python commands (`python -m flightcheck ...`) run **from that root folder**, unless stated otherwise. Docker Compose commands run from **`lab/docker`**.
 
 #### Windows 10/11 — PowerShell
 
-1. Instalirajte Python sa <https://www.python.org/downloads/windows/>. Ako instalater nudi opciju **Add Python to PATH**, uključite je.
-2. Za Docker eksperiment instalirajte <https://www.docker.com/products/docker-desktop/> i pokrenite Docker Desktop. Po potrebi uključite WSL 2 backend / virtualizaciju.
-3. Raspakujte projekat i otvorite PowerShell u njegovom glavnom folderu.
+1. Install Python from <https://www.python.org/downloads/windows/>. If the installer offers **Add Python to PATH**, turn it on.
+2. For the Docker experiment, install <https://www.docker.com/products/docker-desktop/> and start Docker Desktop. Turn on the WSL 2 backend / virtualization if needed.
+3. Open PowerShell in the project's root folder.
 
-Provera:
+Check:
 
 ```powershell
 py --version
@@ -110,9 +115,9 @@ docker --version
 docker compose version
 ```
 
-Ako još nemate Docker, poslednje dve komande neće raditi — to **ne sprečava** prvi test bez Docker-a.
+If you do not have Docker yet, the last two commands will not work — that **does not prevent** the first test without Docker.
 
-Kreirajte Python virtualno okruženje i instalirajte projekat:
+Create a Python virtual environment and install the project:
 
 ```powershell
 py -m venv .venv
@@ -120,31 +125,31 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[test]"
 ```
 
-**Bez aktivacije okruženja** možete proveriti da program radi:
+You can check that the program works **without activating the environment**:
 
 ```powershell
 .\.venv\Scripts\python.exe -m flightcheck --help
 ```
 
-Za kraće komande u ovom README-u aktivirajte okruženje:
+For the shorter commands in this README, activate the environment:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 python -m flightcheck --help
 ```
 
-Ako PowerShell prijavi `running scripts is disabled on this system`, pokrenite samo u **trenutnom terminalu**:
+If PowerShell reports `running scripts is disabled on this system`, run this in the **current terminal only**:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 ```
 
-Ta promena se ne čuva trajno. Alternativa je da potpuno preskočite aktivaciju i svuda koristite `.\.venv\Scripts\python.exe -m flightcheck`.
+This change is not saved permanently. Alternatively, skip activation entirely and use `.\.venv\Scripts\python.exe -m flightcheck` everywhere.
 
 #### Linux — Ubuntu / Debian (bash)
 
-Instalirajte Python i podršku za virtualna okruženja:
+Install Python and support for virtual environments:
 
 ```bash
 sudo apt update
@@ -152,9 +157,9 @@ sudo apt install -y python3 python3-venv python3-pip
 python3 --version
 ```
 
-Proverite da je Python najmanje **3.10**. Ako vaša distribucija nudi stariju verziju, prvo instalirajte noviji Python odgovarajućim zvaničnim postupkom za tu distribuciju.
+Check that Python is at least **3.10**. If your distribution offers an older version, first install a newer Python using the official method for that distribution.
 
-U glavnom folderu projekta:
+In the project's root folder:
 
 ```bash
 python3 -m venv .venv
@@ -164,12 +169,12 @@ python -m pip install -e ".[test]"
 python -m flightcheck --help
 ```
 
-Za Docker deo instalirajte **Docker Engine** i **Docker Compose v2 plugin** prema zvaničnim uputstvima:
+For the Docker part, install **Docker Engine** and the **Docker Compose v2 plugin** following the official guides:
 
 - <https://docs.docker.com/engine/install/ubuntu/>
 - <https://docs.docker.com/compose/install/linux/>
 
-Proverite:
+Check:
 
 ```bash
 docker --version
@@ -177,11 +182,11 @@ docker compose version
 docker info
 ```
 
-Ako se javlja `permission denied` za Docker socket, korisnik nema pristup Docker daemon-u. Možete koristiti odgovarajući administratorski postupak ili podesiti članstvo u grupi `docker` prema zvaničnoj dokumentaciji. **Članstvo u `docker` grupi praktično daje administratorska ovlašćenja** — nemojte ga automatski dodeljivati na deljenom računaru.
+If you get `permission denied` for the Docker socket, your user has no access to the Docker daemon. Use the appropriate administrator procedure or set up membership in the `docker` group as described in the official documentation. **Membership in the `docker` group effectively grants administrator rights** — do not grant it automatically on a shared computer.
 
-#### Pri svakom sledećem pokretanju
+#### Every later run
 
-Ne treba ponovo instalirati pakete. Otvorite terminal u glavnom folderu projekta i aktivirajte postojeće okruženje:
+You do not need to install the packages again. Open a terminal in the project's root folder and activate the existing environment:
 
 ```powershell
 # Windows PowerShell
@@ -193,25 +198,25 @@ Ne treba ponovo instalirati pakete. Otvorite terminal u glavnom folderu projekta
 source .venv/bin/activate
 ```
 
-**Kako izaći iz okruženja:** `deactivate`.
+**To leave the environment:** `deactivate`.
 
 ---
 
-## 3. Prvi test za 2 minuta — bez Docker-a
+## 3. First test in 2 minutes — without Docker
 
-Ovo je preporučeni početak: ne zahteva DNS servere, Docker ni internet (nakon instalacije paketa).
+This is the recommended start: it needs no DNS servers, no Docker and no Internet (after the packages are installed).
 
-> **Folder:** glavni folder projekta. **Komande su iste na Windows-u i Linux-u** uz aktivirano okruženje.
+> **Folder:** the project's root folder. **The commands are the same on Windows and Linux** with the environment activated.
 
-### 3.1. Proverite namerno loš KSK plan
+### 3.1. Check a deliberately bad KSK plan
 
 ```bash
 python -m flightcheck check scenarios/ksk-double-ds-bad.yaml --both-models --html bad-check.html
 ```
 
-Očekivana ocena je **`UNSAFE`**: raspored omogućava neusaglašenost između keširanog DS-a i DNSKEY skupa. Komanda može završiti **izlaznim kodom 1 — to je očekivan nalaz, ne kvar programa**.
+The expected verdict is **`UNSAFE`**: the schedule allows a mismatch between the cached DS and the DNSKEY set. The command may end with **exit code 1 — that is the expected finding, not a program error**.
 
-Otvorite HTML u pregledaču:
+Open the HTML in a browser:
 
 ```powershell
 # Windows
@@ -223,38 +228,38 @@ start .\bad-check.html
 xdg-open bad-check.html
 ```
 
-Na Linux serveru bez grafičkog okruženja otvorite fajl u pregledaču sa svog računara ili ga kopirajte na računar koji ima pregledač.
+On a Linux server without a desktop, open the file in a browser on your own computer or copy it to a computer that has a browser.
 
-### 3.2. Zatražite automatsku ispravku
+### 3.2. Ask for the automatic fix
 
 ```bash
 python -m flightcheck fix scenarios/ksk-double-ds-bad.yaml --write fixed.yaml --html fixed-prediction.html
 ```
 
-Originalni plan ostaje nepromenjen. Novi plan je `fixed.yaml`.
+The original plan stays unchanged. The new plan is `fixed.yaml`.
 
-Proverite popravljeni plan:
+Check the fixed plan:
 
 ```bash
 python -m flightcheck check fixed.yaml --both-models --html fixed-check.html
 ```
 
-Za fabrički primer očekuje se bezbedniji raspored. U produkciji rezultat zavisi od stvarnih TTL-ova, potpisa i zadatih pretpostavki.
+For the bundled example, a safer schedule is expected. In production the result depends on the real TTLs, signatures and the assumptions you set.
 
-### 3.3. Opcionalno: brza laboratorijska provera bez Docker-a
+### 3.3. Optional: quick lab check without Docker
 
 ```bash
 python -m flightcheck lab scenarios/ksk-double-ds-bad.yaml --html lab-bad.html
 python -m flightcheck lab fixed.yaml --html lab-fixed.html
 ```
 
-Ovo pokreće **ugrađeni eksperiment**; ne pokreće prave Unbound/BIND procese. Rezultati mogu biti u skladu sa predviđanjem čak i kada je plan `UNSAFE`, zato što su neuspešni DNS odgovori **unapred predviđeni**.
+This runs the **built-in experiment**; it does not start real Unbound/BIND processes. The results can agree with the prediction even when the plan is `UNSAFE`, because the failed DNS answers were **predicted in advance**.
 
-### Ostali gotovi scenariji
+### Other ready-made scenarios
 
-U `scenarios/` postoje parovi `-bad.yaml` i `-good.yaml`, uključujući `zsk-prepublish`, `ksk-double-ds`, `algorithm-rollover`, `ttl-trap`, `go-insecure` i `go-secure`.
+`scenarios/` contains `-bad.yaml` and `-good.yaml` pairs, including `zsk-prepublish`, `ksk-double-ds`, `algorithm-rollover`, `ttl-trap`, `go-insecure` and `go-secure`.
 
-Na primer:
+For example:
 
 ```bash
 python -m flightcheck check scenarios/zsk-prepublish-bad.yaml --html zsk-bad.html
@@ -263,20 +268,20 @@ python -m flightcheck check scenarios/zsk-prepublish-good.yaml --html zsk-good.h
 
 ---
 
-## 4. Pokretanje Docker laboratorije sa četiri resolvera
+## 4. Running the Docker lab with four resolvers
 
-Ovaj eksperiment koristi izolovanu mrežu sa sopstvenim root i parent serverom, dva autoritativna servera i četiri resolvera:
+This experiment uses an isolated network with its own root and parent server, two authoritative servers and four resolvers:
 
-- **Unbound** — stvarni validating resolver;
-- **BIND** — stvarni validating resolver;
-- **emulated** — naš emulirani resolver;
-- **emulated-behind-cache** — emulacija validatora iza keša.
+- **Unbound** — a real validating resolver;
+- **BIND** — a real validating resolver;
+- **emulated** — our emulated resolver;
+- **emulated-behind-cache** — an emulated validator behind a cache.
 
-> **Ovo je simulirana zona `bank.test.`, a ne produkcijski DNS.** Laboratorija generiše sopstvene DNSSEC ključeve i potpise.
+> **This is the simulated zone `bank.test.`, not production DNS.** The lab generates its own DNSSEC keys and signatures.
 
 ### 4.1. Windows PowerShell
 
-**Folder:** glavni folder projekta; Docker Desktop treba da bude pokrenut.
+**Folder:** the project's root folder; Docker Desktop must be running.
 
 ```powershell
 cd .\lab\docker
@@ -290,7 +295,7 @@ docker compose up --build -d
 docker compose logs -f probe
 ```
 
-Kada se probe završi, proverite da je završio i otvorite izveštaj:
+When the probe finishes, check that it has exited and open the report:
 
 ```powershell
 docker compose ps -a
@@ -298,14 +303,14 @@ docker compose wait probe
 start .\out\report.html
 ```
 
-Sačuvajte izveštaj pod zasebnim imenom pre novog testa (da ga sledeći test ne prepiše):
+Save the report under its own name before the next test (so the next test does not overwrite it):
 
 ```powershell
 Copy-Item .\out\report.html .\out\report-ksk-bad.html
 Copy-Item .\out\probe.json .\out\probe-ksk-bad.json
 ```
 
-Ugasite laboratoriju i vratite se u glavni folder:
+Shut down the lab and go back to the root folder:
 
 ```powershell
 docker compose down
@@ -315,7 +320,7 @@ cd ..\..
 
 ### 4.2. Linux bash
 
-**Folder:** glavni folder projekta.
+**Folder:** the project's root folder.
 
 ```bash
 cd lab/docker
@@ -325,7 +330,7 @@ PLAN=scenarios/ksk-double-ds-bad.yaml SCALE=600 docker compose up --build -d
 docker compose logs -f probe
 ```
 
-Posle završetka:
+When it finishes:
 
 ```bash
 docker compose ps -a
@@ -337,37 +342,37 @@ docker compose down
 cd ../..
 ```
 
-`xdg-open` je opciono; neće raditi na serveru bez desktop okruženja.
+`xdg-open` is optional; it will not work on a server without a desktop.
 
-### 4.3. Šta očekivati?
+### 4.3. What to expect?
 
-- `SCALE=600` znači da **1 stvarna sekunda predstavlja 600 simuliranih sekundi**, tj. 10 simuliranih minuta.
-- Prvo pokretanje preuzima/gradi Docker slike i može trajati duže; merenje traje nekoliko minuta.
-- U konzoli ćete videti napredak upita, broj `SERVFAIL` odgovora i završni pregled po resolveru.
-- Izveštaji su `lab/docker/out/report.html` i `lab/docker/out/probe.json`.
-- `probe exited with code 0` znači da **merenja ne protivreče predviđanju**; **ne znači nužno 0 SERVFAIL**. Loš plan može izazvati mnogo `SERVFAIL` odgovora koje je alat pravilno predvideo.
+- `SCALE=600` means **1 real second represents 600 simulated seconds**, that is 10 simulated minutes.
+- The first run downloads/builds the Docker images and may take longer; the measurement takes a few minutes.
+- In the console you will see query progress, the number of `SERVFAIL` answers and a final summary per resolver.
+- The reports are `lab/docker/out/report.html` and `lab/docker/out/probe.json`.
+- `probe exited with code 0` means **the measurements do not contradict the prediction**; it **does not necessarily mean 0 SERVFAIL**. A bad plan can cause many `SERVFAIL` answers that the tool correctly predicted.
 
-**Ne pokrećite istovremeno glavni Docker eksperiment i bootstrap mrežu iz sledećeg poglavlja.** Obe koriste podmrežu `10.53.0.0/24`.
+**Do not run the main Docker experiment and the bootstrap network from the next chapter at the same time.** Both use the `10.53.0.0/24` subnet.
 
 ---
 
-## 5. Snapshot: obični DNS upiti ili AXFR
+## 5. Snapshot: ordinary DNS queries or AXFR
 
-Snapshot prikuplja podatke potrebne za planiranje promene ključa. **Postoje dva opciona režima:**
+A snapshot collects the data needed to plan a key change. **There are two optional modes:**
 
-| | Običan snapshot | AXFR snapshot |
+| | Ordinary snapshot | AXFR snapshot |
 |---|---|---|
-| Izbor | `snapshot` (podrazumevano) | `snapshot --axfr` |
-| Način prikupljanja | Pojedinačni DNS upiti | Prenos zone preko TCP-a |
-| Opseg | Samo traženi RRset-ovi i osnovni zapisi | Sadržaj prenete zone |
-| Tipičan status | `partial` | `complete` ako su ispunjeni svi uslovi |
-| Prava pristupa | Standardni autoritativni DNS upiti | AXFR dozvola na autoritativnom serveru |
+| Option | `snapshot` (default) | `snapshot --axfr` |
+| How data is collected | Individual DNS queries | Zone transfer over TCP |
+| Scope | Only the requested RRsets and basic records | The contents of the transferred zone |
+| Typical status | `partial` | `complete` if all conditions are met |
+| Access rights | Standard authoritative DNS queries | AXFR permission on the authoritative server |
 
-U laboratoriji je početno stanje definisano u `lab/docker/bootstrap/bank-test.yaml`, ali **snapshot podaci se prikupljaju DNS komunikacijom sa serverima**. Snapshot collector ne treba da prepisuje podatke direktno iz tog YAML-a.
+In the lab, the initial state is defined in `lab/docker/bootstrap/bank-test.yaml`, but **snapshot data is collected through DNS communication with the servers**. The snapshot collector does not copy data directly from that YAML.
 
-### 5.1. Pokrenite stabilnu DNSSEC mrežu
+### 5.1. Start the stable DNSSEC network
 
-**Windows PowerShell — iz glavnog foldera:**
+**Windows PowerShell — from the root folder:**
 
 ```powershell
 cd .\lab\docker
@@ -375,7 +380,7 @@ docker compose -f docker-compose.bootstrap.yml up --build -d
 Start-Sleep -Seconds 5
 ```
 
-**Linux bash — iz glavnog foldera:**
+**Linux bash — from the root folder:**
 
 ```bash
 cd lab/docker
@@ -383,39 +388,39 @@ docker compose -f docker-compose.bootstrap.yml up --build -d
 sleep 5
 ```
 
-Stabilna mreža pokreće `root`, `tld`, `ns1` i `ns2`. Ne pokreće rollover, Unbound/BIND ni probe. Ključevi su sintetički, a vreme nije ubrzano.
+The stable network starts `root`, `tld`, `ns1` and `ns2`. It does not start a rollover, Unbound/BIND or the probe. The keys are synthetic, and time is not accelerated.
 
-### 5.2. Režim A: običan snapshot
+### 5.2. Mode A: ordinary snapshot
 
-**Windows i Linux — iz `lab/docker`:**
+**Windows and Linux — from `lab/docker`:**
 
 ```bash
 docker compose -f docker-compose.bootstrap.yml run --rm snapshot
 ```
 
-Očekivani fajl:
+Expected file:
 
 ```text
 lab/docker/out-snapshot/snapshot-bank.yaml
 ```
 
-Tipičan rezultat: `method: dns-query`, `completeness.status: partial`. To je očekivano jer nismo popisali sve zapise zone.
+Typical result: `method: dns-query`, `completeness.status: partial`. This is expected, because we did not list every record in the zone.
 
-### 5.3. Režim B: AXFR — cela zona
+### 5.3. Mode B: AXFR — the whole zone
 
-**Windows i Linux — iz `lab/docker`:**
+**Windows and Linux — from `lab/docker`:**
 
 ```bash
 docker compose -f docker-compose.bootstrap.yml run --rm snapshot-axfr
 ```
 
-Očekivani fajl:
+Expected file:
 
 ```text
 lab/docker/out-snapshot/snapshot-axfr.yaml
 ```
 
-Za uspešan prenos dva autoritativna servera i roditeljski DS u isporučenoj Docker laboratoriji očekuje se nešto nalik sledećem (primer, ne garancija za bilo koju drugu zonu):
+For a successful transfer from both authoritative servers plus the parent DS in the bundled Docker lab, expect something like this (an example, not a guarantee for any other zone):
 
 ```yaml
 method: axfr
@@ -428,33 +433,33 @@ transfer:
 errors: []
 ```
 
-AXFR u bootstrap laboratoriji je dozvoljen **samo** namenskom collector kontejneru (`10.53.0.31`). Glavni experiment Compose ne uključuje AXFR servis. Ako server odbije AXFR, program neće krišom preći na obične DNS upite.
+In the bootstrap lab, AXFR is allowed **only** for the dedicated collector container (`10.53.0.31`). The main experiment Compose file has no AXFR service. If a server refuses AXFR, the program does not silently fall back to ordinary DNS queries.
 
-### 5.4. Uporedite rezultate oba načina
+### 5.4. Compare the results of both modes
 
-**Windows PowerShell — iz `lab/docker`:**
+**Windows PowerShell — from `lab/docker`:**
 
 ```powershell
 Select-String -Path .\out-snapshot\snapshot-bank.yaml, .\out-snapshot\snapshot-axfr.yaml -Pattern '^method:|^completeness:|^transfer:|cross_server' -Context 0,1
 ```
 
-**Linux bash — iz `lab/docker`:**
+**Linux bash — from `lab/docker`:**
 
 ```bash
 grep -nE '^method:|^completeness:|^transfer:|cross_server' out-snapshot/snapshot-bank.yaml out-snapshot/snapshot-axfr.yaml
 ```
 
-Detaljnije otvorite fajlove u tekst-editoru ili uporedite njihove `rrsets` i TTL vrednosti.
+For more detail, open the files in a text editor or compare their `rrsets` and TTL values.
 
-### 5.5. Zaustavite bootstrap
+### 5.5. Stop the bootstrap network
 
-**Windows / Linux — iz `lab/docker`:**
+**Windows / Linux — from `lab/docker`:**
 
 ```bash
 docker compose -f docker-compose.bootstrap.yml down
 ```
 
-Zatim se vratite u glavni folder:
+Then go back to the root folder:
 
 ```powershell
 # Windows
@@ -466,29 +471,29 @@ cd ..\..
 cd ../..
 ```
 
-> Ako ponovo pokrenete bootstrap sa `up` nakon `down`, laboratorija može generisati **nove ključeve i nove key ID vrednosti**. Nemojte kombinovati identifikatore ključeva iz starog snapshot-a sa novim bez ponovne provere.
+> If you start the bootstrap network again with `up` after `down`, the lab may generate **new keys and new key IDs**. Do not combine key identifiers from an old snapshot with new ones without checking again.
 
 ---
 
-## 6. Generisanje ZSK/KSK plana iz snapshot-a
+## 6. Generating a ZSK/KSK plan from a snapshot
 
-U ovom delu koristimo **već sačuvani snapshot** iz poglavlja 5. Docker bootstrap više ne mora biti uključen.
+This part uses **the snapshot already saved** in chapter 5. The Docker bootstrap network no longer needs to be running.
 
-**Folder za sve komande:** glavni folder projekta, sa aktiviranim Python okruženjem.
+**Folder for all commands:** the project's root folder, with the Python environment activated.
 
-### 6.1. Napravite `inputs.yaml`
+### 6.1. Create `inputs.yaml`
 
-U `inputs.yaml` administrator navodi:
+In `inputs.yaml` the administrator sets:
 
-- `replace`: identifikator postojećeg ključa koji želi da zameni;
-- `new_key`: algoritam planiranog novog ključa;
-- `start`: početak plana (UTC datum/vreme, ne pre `collected_at` iz snapshot-a);
-- `delays`: očekivana propagacija i kašnjenje registracije DS-a;
-- `margin`: dodatna sigurnosna vremenska margina;
-- `resolver`: pretpostavke o keširanju;
-- `zone_ttl_bound`: maksimalni TTL neviđenih zapisa — **obavezan za `partial` snapshot**, nije neophodan za `complete` AXFR.
+- `replace`: the identifier of the existing key to replace;
+- `new_key`: the algorithm of the planned new key;
+- `start`: the start of the plan (UTC date/time, not before `collected_at` in the snapshot);
+- `delays`: the expected propagation and DS registration delay;
+- `margin`: an extra safety time margin;
+- `resolver`: assumptions about caching;
+- `zone_ttl_bound`: the maximum TTL of unseen records — **required for a `partial` snapshot**, not needed for a `complete` AXFR.
 
-Šablon već postoji: `lab/docker/inputs-zsk.example.yaml`.
+A template already exists: `lab/docker/inputs-zsk.example.yaml`.
 
 **Windows PowerShell:**
 
@@ -512,9 +517,9 @@ PY
 nano lab/docker/out-snapshot/inputs.yaml
 ```
 
-Sačuvajte i zatvorite editor. **Ne koristite fiksni datum iz tuđeg primera** — treba da bude nakon vremena vašeg snapshot-a, a potpisi treba da budu važeći za planirani interval.
+Save and close the editor. **Do not use a fixed date from someone else's example** — it must be after the time of your snapshot, and the signatures must be valid for the planned interval.
 
-Primer sadržaja (ključ je **primer**, mora se zameniti identifikatorom iz *vašeg* snapshot-a):
+Example contents (the key is **an example** and must be replaced with an identifier from *your* snapshot):
 
 ```yaml
 replace: CHOOSE-A-KEY
@@ -532,88 +537,88 @@ resolver:
 zone_ttl_bound: 1d
 ```
 
-### 6.2. Pronađite identifikator postojećeg ključa
+### 6.2. Find the identifier of the existing key
 
-**Za ZSK rollover iz običnog snapshot-a:**
+**For a ZSK rollover from an ordinary snapshot:**
 
 ```bash
 python -m flightcheck plan lab/docker/out-snapshot/snapshot-bank.yaml --rollover zsk --inputs lab/docker/out-snapshot/inputs.yaml --output lab/docker/out-snapshot/plan-from-snapshot.yaml
 ```
 
-**Za ZSK rollover iz AXFR snapshot-a:**
+**For a ZSK rollover from an AXFR snapshot:**
 
 ```bash
 python -m flightcheck plan lab/docker/out-snapshot/snapshot-axfr.yaml --rollover zsk --inputs lab/docker/out-snapshot/inputs.yaml --output lab/docker/out-snapshot/plan-from-axfr.yaml
 ```
 
-Prvi pokušaj sa `CHOOSE-A-KEY` **namerno** daje poruku nalik:
+The first attempt with `CHOOSE-A-KEY` **deliberately** gives a message like:
 
 ```text
 error: inputs: replace: CHOOSE-A-KEY is not a key of this zone
 (keys: key-12345-xxxxxxxxxx (ksk), key-54321-yyyyyyyyyy (zsk))
 ```
 
-To **nije kvar**: otvorite `inputs.yaml`, zamenite `CHOOSE-A-KEY` **tačnim celim ID-om** uz oznaku `(zsk)` i sačuvajte. Zatim ponovite odgovarajuću `plan` komandu.
+This **is not a bug**: open `inputs.yaml`, replace `CHOOSE-A-KEY` with **the exact full ID** marked `(zsk)`, and save. Then repeat the same `plan` command.
 
-Za **KSK rollover**, u `replace` upišite ključ označen sa `(ksk)` i koristite `--rollover ksk`. Za laboratorijski KSK scenario podrazumevan je *double-DS* postupak; za ZSK *pre-publish* postupak. Algoritam novog ključa u ovom Plan Builder-u mora biti kompatibilan sa algoritmom zamenjenog ključa.
+For a **KSK rollover**, put the key marked `(ksk)` in `replace` and use `--rollover ksk`. The lab KSK scenario uses the *double-DS* method by default; ZSK uses the *pre-publish* method. In this Plan Builder, the new key's algorithm must be compatible with the algorithm of the key being replaced.
 
-**Nemojte** pretpostaviti da se key tag ili ceo ID neće promeniti sledeći put kada pokrenete novu bootstrap mrežu.
+**Do not** assume that the key tag or the full ID will stay the same the next time you start a new bootstrap network.
 
-### 6.3. Proverite generisani plan i napravite HTML
+### 6.3. Check the generated plan and create the HTML
 
-Za AXFR primer:
+For the AXFR example:
 
 ```bash
 python -m flightcheck check lab/docker/out-snapshot/plan-from-axfr.yaml --both-models --html lab/docker/out-snapshot/prediction-axfr.html
 ```
 
-Za običan snapshot:
+For the ordinary snapshot:
 
 ```bash
 python -m flightcheck check lab/docker/out-snapshot/plan-from-snapshot.yaml --both-models --html lab/docker/out-snapshot/prediction-regular.html
 ```
 
-Otvaranje na Windows-u:
+Opening on Windows:
 
 ```powershell
 start .\lab\docker\out-snapshot\prediction-axfr.html
 ```
 
-Na Linux desktopu:
+On a Linux desktop:
 
 ```bash
 xdg-open lab/docker/out-snapshot/prediction-axfr.html
 ```
 
-**Status:** kod običnog snapshot-a očekuje se `SAFE for the sampled records only` ako su vremena dobra; kod potpunog AXFR-a moguća je šira ocena modela, ali čak ni `complete` **nije kriptografski dokaz bezbednosti produkcione zone**.
+**Status:** for an ordinary snapshot expect `SAFE for the sampled records only` if the times are good; a complete AXFR allows a broader model verdict, but even `complete` **is not a cryptographic proof that a production zone is safe**.
 
 ---
 
-## 7. Testiranje namerno lošeg plana i automatska ispravka
+## 7. Testing a deliberately bad plan and the automatic fix
 
-Ovaj deo pokazuje glavnu ideju projekta: **administrator predlaže preuranjene promene, FlightCheck detektuje rizik i predlaže korekciju**.
+This part shows the main idea of the project: **the administrator proposes changes that come too early, FlightCheck detects the risk and suggests a correction**.
 
-Polazimo od već generisanog `plan-from-axfr.yaml` (alternativno možete koristiti `plan-from-snapshot.yaml`).
+We start from the already generated `plan-from-axfr.yaml` (you can use `plan-from-snapshot.yaml` instead).
 
-### 7.1. Napravite kopiju plana
+### 7.1. Make a copy of the plan
 
-**Windows PowerShell — iz glavnog foldera:**
+**Windows PowerShell — from the root folder:**
 
 ```powershell
 Copy-Item .\lab\docker\out-snapshot\plan-from-axfr.yaml .\lab\docker\out-snapshot\plan-bad.yaml
 notepad .\lab\docker\out-snapshot\plan-bad.yaml
 ```
 
-**Linux bash — iz glavnog foldera:**
+**Linux bash — from the root folder:**
 
 ```bash
 cp lab/docker/out-snapshot/plan-from-axfr.yaml lab/docker/out-snapshot/plan-bad.yaml
 nano lab/docker/out-snapshot/plan-bad.yaml
 ```
 
-U kopiji pronađite `steps:` i za **drugi i treći korak** zamenite `at:` vrednosti sa `0`. Prvi korak je već na `0`.
+In the copy, find `steps:` and for **the second and third step** replace the `at:` values with `0`. The first step is already at `0`.
 
-Primer:
+Example:
 
 ```yaml
 steps:
@@ -628,60 +633,60 @@ steps:
     # ...
 ```
 
-**Ovo je ilustracija samo polja vremena.** U stvarnom YAML-u ostavite sve ostale postojeće `dnskey`, `data` i `keys` vrednosti, kao i tačna imena koraka. Tri tačke (`...`) **ne treba upisivati** u stvarni fajl.
+**This only illustrates the time fields.** In the real YAML, keep all other existing `dnskey`, `data` and `keys` values, and the exact step names. **Do not type** the dots (`...`) into the real file.
 
-### 7.2. Analizirajte loš plan
+### 7.2. Analyze the bad plan
 
 ```bash
 python -m flightcheck check lab/docker/out-snapshot/plan-bad.yaml --both-models --html lab/docker/out-snapshot/bad-prediction.html
 ```
 
-Na standardnom ZSK laboratorijskom primeru očekuje se `UNSAFE` i objašnjenje konflikta keširanih DNSKEY zapisa i potpisa. Izlazni kod `1` je nameran rezultat analize.
+For the standard ZSK lab example, expect `UNSAFE` and an explanation of the conflict between cached DNSKEY records and signatures. Exit code `1` is the intended result of the analysis.
 
-### 7.3. Neka FlightCheck sam izračuna popravku
+### 7.3. Let FlightCheck calculate the fix
 
 ```bash
 python -m flightcheck fix lab/docker/out-snapshot/plan-bad.yaml --write lab/docker/out-snapshot/plan-fixed.yaml --html lab/docker/out-snapshot/fixed-prediction.html
 ```
 
-Ponovo proverite novi plan:
+Check the new plan again:
 
 ```bash
 python -m flightcheck check lab/docker/out-snapshot/plan-fixed.yaml --both-models --html lab/docker/out-snapshot/fixed-check.html
 ```
 
-U ranije testiranom primeru sa TTL-ovima `DNSKEY=1h` i `mail=1d` FlightCheck je predložio približno:
+In an earlier tested example with TTLs `DNSKEY=1h` and `mail=1d`, FlightCheck suggested approximately:
 
-| Korak | Loše vreme | Predloženo vreme u tom primeru |
+| Step | Bad time | Suggested time in that example |
 |---|---:|---:|
-| Objavi novi ZSK | T+0 | T+0 |
-| Počni da potpisuješ novim ZSK | T+0 | T+2h05min |
-| Ukloni stari ZSK | T+0 | T+27h10min |
+| Publish the new ZSK | T+0 | T+0 |
+| Start signing with the new ZSK | T+0 | T+2h05min |
+| Remove the old ZSK | T+0 | T+27h10min |
 
-Stvarni rezultat zavisi od konkretnog snapshot-a, TTL-ova, vremenskih margina i pretpostavki. Navedena vremena **nisu univerzalna DNSSEC pravila**.
+The actual result depends on the specific snapshot, TTLs, time margins and assumptions. These times **are not universal DNSSEC rules**.
 
 ---
 
-## 8. Izvršavanje plana dobijenog iz snapshot-a u Docker-u
+## 8. Running a plan built from a snapshot in Docker
 
-Ovo je **stvarni laboratorijski test** rasporeda koji je izračunat ili popravljen. **Ne menja originalnu zonu**: Docker pravi ekvivalentno laboratorijsko stanje sa sintetičkim ključevima.
+This is **a real lab test** of the calculated or fixed schedule. **It does not change the original zone**: Docker builds an equivalent lab state with synthetic keys.
 
-Pre pokretanja proverite da je bootstrap mreža zaustavljena:
+Before starting, make sure the bootstrap network is stopped:
 
 ```bash
-# Dok ste u lab/docker, ako je bootstrap možda još aktivan:
+# While in lab/docker, if the bootstrap network may still be running:
 docker compose -f docker-compose.bootstrap.yml down
 ```
 
-**Odaberite jedan plan:**
+**Choose one plan:**
 
-- `plan-from-axfr.yaml` — plan koji je generisao Plan Builder;
-- `plan-bad.yaml` — namerno loš plan;
-- `plan-fixed.yaml` — automatski popravljen plan.
+- `plan-from-axfr.yaml` — the plan generated by the Plan Builder;
+- `plan-bad.yaml` — the deliberately bad plan;
+- `plan-fixed.yaml` — the automatically fixed plan.
 
 ### 8.1. Windows PowerShell
 
-**Počnite iz glavnog foldera projekta.** Primer testira `plan-bad.yaml`; promenite izvor u `plan-fixed.yaml` kada radite drugi test.
+**Start from the project's root folder.** The example tests `plan-bad.yaml`; change the source to `plan-fixed.yaml` for the second test.
 
 ```powershell
 New-Item -ItemType Directory -Force .\lab\docker\out | Out-Null
@@ -696,7 +701,7 @@ docker compose up --build -d
 docker compose logs -f probe
 ```
 
-Zatim:
+Then:
 
 ```powershell
 docker compose wait probe
@@ -709,11 +714,11 @@ Remove-Item Env:PLAN, Env:SCALE -ErrorAction SilentlyContinue
 cd ..\..
 ```
 
-Za **popravljeni plan** ponovite postupak, ali u prvom `Copy-Item` koristite `plan-fixed.yaml` i sačuvajte HTML kao `report-fixed.html`, a JSON kao `probe-fixed.json`.
+For **the fixed plan**, repeat the steps, but use `plan-fixed.yaml` in the first `Copy-Item` and save the HTML as `report-fixed.html` and the JSON as `probe-fixed.json`.
 
 ### 8.2. Linux bash
 
-**Počnite iz glavnog foldera projekta:**
+**Start from the project's root folder:**
 
 ```bash
 mkdir -p lab/docker/out
@@ -724,7 +729,7 @@ PLAN=/lab/candidate.yaml SCALE=600 docker compose up --build -d
 docker compose logs -f probe
 ```
 
-Zatim:
+Then:
 
 ```bash
 docker compose wait probe
@@ -735,140 +740,140 @@ docker compose down
 cd ../..
 ```
 
-Za popravljeni plan ponovite sa `plan-fixed.yaml` i sačuvajte rezultat pod imenima `report-fixed.html` i `probe-fixed.json`.
+For the fixed plan, repeat with `plan-fixed.yaml` and save the results as `report-fixed.html` and `probe-fixed.json`.
 
-### 8.3. Kako tumačiti rezultate
+### 8.3. How to read the results
 
-Poređenje treba da odgovori na tri pitanja:
+The comparison should answer three questions:
 
-1. Da li je `check` predvideo DNSSEC neusaglašenost i njen mogući vremenski interval?
-2. Da li su Unbound, BIND i emulirani resolveri tokom testiranja vratili `SERVFAIL`?
-3. Da li je `fix` predložio raspored koji u istim laboratorijskim uslovima uklanja taj problem?
+1. Did `check` predict the DNSSEC mismatch and its possible time window?
+2. Did Unbound, BIND and the emulated resolvers return `SERVFAIL` during the test?
+3. Did `fix` suggest a schedule that removes the problem under the same lab conditions?
 
-Važno: **nije neophodno da svaki resolver ima `SERVFAIL` čak ni kada je plan `UNSAFE`.** Model prikazuje mogući rizik, a pojedinačno ponašanje zavisi od stvarnog keširanja i trenutaka upita.
+Important: **not every resolver has to show `SERVFAIL`, even when the plan is `UNSAFE`.** The model shows the possible risk, and the behavior of an individual resolver depends on actual caching and query times.
 
-Datoteka `out/key_mapping.yaml` beleži vezu između identifikatora ključeva iz snapshot plana i novo-generisanih laboratorijskih ključeva. `out/report.html` je izveštaj o mrežnom eksperimentu; `prediction-axfr.html` je zaseban izveštaj o **predviđanju**.
+The file `out/key_mapping.yaml` records the link between the key identifiers in the snapshot plan and the newly generated lab keys. `out/report.html` is the report on the network experiment; `prediction-axfr.html` is a separate report on the **prediction**.
 
 ---
 
-## 9. Sopstvena zona i administratorski ulazi
+## 9. Your own zone and administrator inputs
 
-### 9.1. Obični snapshot javne/administrirane zone
+### 9.1. Ordinary snapshot of a public/administered zone
 
-Možete koristiti sopstvenu zonu umesto laboratorijske `bank.test.`. Pokrenite iz glavnog foldera:
+You can use your own zone instead of the lab's `bank.test.`. Run from the root folder:
 
 ```bash
 python -m flightcheck snapshot YOUR-ZONE.example --query www.YOUR-ZONE.example/A --output my-snapshot.yaml
 ```
 
-Zamenite `YOUR-ZONE.example` stvarnim imenom zone. Ako znate adrese autoritativnih servera, navedite ih sa `--server` i `--parent-server`. Program pokušava da otkrije servere kada nisu zadati.
+Replace `YOUR-ZONE.example` with the real zone name. If you know the addresses of the authoritative servers, give them with `--server` and `--parent-server`. The program tries to discover the servers when they are not given.
 
-**Primer oblika komande za servere koje kontrolišete:**
+**Example command shape for servers you control:**
 
 ```bash
 python -m flightcheck snapshot bank.test. --server 10.53.0.12 --server 10.53.0.13 --parent-server 10.53.0.11 --query www.bank.test./A --output my-snapshot.yaml
 ```
 
-Adrese `10.53.0.x` iz ovog primera dostupne su **unutar odgovarajuće Docker mreže**, ne direktno sa običnog Windows/Linux host terminala.
+The `10.53.0.x` addresses in this example are reachable **inside the corresponding Docker network**, not directly from an ordinary Windows/Linux host terminal.
 
-### 9.2. AXFR sa servera koji ga izričito dozvoljava
+### 9.2. AXFR from a server that explicitly allows it
 
 ```bash
 python -m flightcheck snapshot YOUR-ZONE.example --axfr --server YOUR-AUTH-SERVER-IP --parent-server YOUR-PARENT-SERVER-IP --output my-axfr.yaml
 ```
 
-- AXFR je **opcion** i prenosi zonu samo od servera kojem imate pravo pristupa.
-- Serveri obično ograničavaju AXFR na ovlašćene klijente (npr. sekundarne DNS servere ili interne alate).
-- `--tsig-file FILE` je opciona podrška kada server zahteva TSIG. Nemojte izlagati TSIG tajne u repozitorijumu.
-- Ako transfer nije dozvoljen, očekujte `REFUSED` ili grešku; alat neće automatski pokušavati drugi metod.
-- Roditeljski `DS` nije deo AXFR-a child zone — prikuplja se posebnim DNS upitom.
+- AXFR is **optional** and transfers the zone only from a server you have the right to access.
+- Servers usually restrict AXFR to authorized clients (for example secondary DNS servers or internal tools).
+- `--tsig-file FILE` is optional support for servers that require TSIG. Do not expose TSIG secrets in the repository.
+- If the transfer is not allowed, expect `REFUSED` or an error; the tool does not automatically try another method.
+- The parent `DS` is not part of the child zone's AXFR — it is collected with a separate DNS query.
 
-### 9.3. Koja vremena administrator zadaje?
+### 9.3. Which times does the administrator set?
 
-Imate dva načina rada:
+There are two ways of working:
 
-**A. Želim predlog:** `snapshot`/`--axfr` + `inputs.yaml` + `flightcheck plan`. Administrator navodi ključ koji menja, početak, propagaciju, marginu i uslove resolvera; Plan Builder predlaže **vremena koraka**.
+**A. I want a suggestion:** `snapshot`/`--axfr` + `inputs.yaml` + `flightcheck plan`. The administrator gives the key to replace, the start, propagation, margin and resolver conditions; the Plan Builder suggests **the step times**.
 
-**B. Imam svoj raspored:** administrator pravi/menja YAML sa `steps[*].at`, zatim koristi `flightcheck check` i `flightcheck fix` za analizu i ispravku.
+**B. I have my own schedule:** the administrator writes/edits a YAML with `steps[*].at`, then uses `flightcheck check` and `flightcheck fix` to analyze and fix it.
 
-Vremena `at` su relativna u odnosu na `T+0`; primeri su `0`, `30m`, `2h`, `1d`. `start` je apsolutno UTC vreme početka plana.
+The `at` times are relative to `T+0`; examples are `0`, `30m`, `2h`, `1d`. `start` is the absolute UTC start time of the plan.
 
 ---
 
-## 10. Testovi, rezultati i izlazni kodovi
+## 10. Tests, results and exit codes
 
-### Pokretanje automatizovanih testova
+### Running the automated tests
 
-**Windows i Linux — glavni folder projekta, aktivno virtualno okruženje:**
+**Windows and Linux — project root folder, virtual environment active:**
 
 ```bash
 python -m pytest -q
 ```
 
-Samo testovi vezani za AXFR:
+Only the AXFR tests:
 
 ```bash
 python -m pytest -q tests/test_axfr.py
 ```
 
-**Poznato stanje isporučenog ZIP-a `real-resolvers3`:** u proveri ove konkretne verzije `tests/test_axfr.py` završio je sa **35 passed, 1 failed**. Neuspešan test je `test_records_outside_the_zone_do_not_reach_the_snapshot`: neispravni AXFR transfer se odbacuje, dok test očekuje rezultat sa učitanom zonom. To **nije** isto što i neuspeh praktičnog AXFR transfera u Docker laboratoriji, koji je uspešno demonstriran. Pre objave da „svi testovi prolaze“, treba uskladiti očekivanja testa i implementacije i ponoviti kompletan test suite.
+The tests use loopback addresses and generated keys only; they do not need the Internet or Docker.
 
-### Izlazni kodovi `check` i `fix`
+### Exit codes of `check` and `fix`
 
-| Kod | Značenje |
+| Code | Meaning |
 |---|---|
-| `0` | Bezbedno prema odgovarajućem modelu, bez ograničenja pokrivenosti koja alat označava kao problem. |
-| `1` | `UNSAFE` — plan omogućava DNSSEC neusaglašenost ili bezbedna korekcija nije pronađena. |
-| `2` | Greška u ulazu, konfiguraciji ili izvršavanju. |
-| `3` | Bezbedno samo uz ograničenje modela / za uzorkovane zapise; **nije automatski neuspeh programa**. |
-| `4` | Nepotpuno stanje/planski problem koji se ne rešava samo pomeranjem vremena. |
+| `0` | Safe under the relevant model, with no coverage limitation that the tool flags as a problem. |
+| `1` | `UNSAFE` — the plan allows a DNSSEC mismatch, or no safe correction was found. |
+| `2` | An error in the input, configuration or execution. |
+| `3` | Safe only with a model limitation / for the sampled records; **not automatically a program failure**. |
+| `4` | Incomplete state / a plan problem that cannot be solved just by moving times. |
 
-Kod `probe`/mrežnog eksperimenta `0` znači **nema kontradikcije između modela i merenja**, a ne „nijedan upit nije vratio SERVFAIL“.
+For `probe`/the network experiment, `0` means **no contradiction between the model and the measurements**, not "no query returned SERVFAIL".
 
-### Gde se čuvaju izlazi?
+### Where are the outputs saved?
 
-| Putanja | Sadržaj |
+| Path | Contents |
 |---|---|
-| `lab/docker/out-snapshot/snapshot-bank.yaml` | Obični snapshot Docker zone. |
-| `lab/docker/out-snapshot/snapshot-axfr.yaml` | AXFR snapshot Docker zone. |
-| `lab/docker/out-snapshot/inputs.yaml` | Administratorove namere i pretpostavke. |
-| `lab/docker/out-snapshot/plan-from-axfr.yaml` | Automatski generisan plan iz AXFR-a. |
-| `lab/docker/out-snapshot/plan-bad.yaml` | Namerno loš plan za demonstraciju. |
-| `lab/docker/out-snapshot/plan-fixed.yaml` | Automatski popravljeni plan. |
-| `lab/docker/out-snapshot/*.html` | HTML predikcije / planovi. |
-| `lab/docker/out/report.html` | HTML izveštaj iz stvarnog Docker merenja. |
-| `lab/docker/out/probe.json` | Sirovi podaci o merenju. |
-| `lab/docker/out/key_mapping.yaml` | Mapiranje sintetičkih ključeva. |
+| `lab/docker/out-snapshot/snapshot-bank.yaml` | Ordinary snapshot of the Docker zone. |
+| `lab/docker/out-snapshot/snapshot-axfr.yaml` | AXFR snapshot of the Docker zone. |
+| `lab/docker/out-snapshot/inputs.yaml` | The administrator's intent and assumptions. |
+| `lab/docker/out-snapshot/plan-from-axfr.yaml` | Plan generated automatically from AXFR. |
+| `lab/docker/out-snapshot/plan-bad.yaml` | Deliberately bad plan for the demo. |
+| `lab/docker/out-snapshot/plan-fixed.yaml` | Automatically fixed plan. |
+| `lab/docker/out-snapshot/*.html` | HTML predictions / plans. |
+| `lab/docker/out/report.html` | HTML report from the real Docker measurement. |
+| `lab/docker/out/probe.json` | Raw measurement data. |
+| `lab/docker/out/key_mapping.yaml` | Mapping of the synthetic keys. |
 
-**Napomena:** `lab/docker/out-snapshot/network/` sadrži internu laboratorijsku konfiguraciju i privatne *sintetičke* ključeve. Ne postavljajte taj folder javno. Repo `.gitignore` isključuje `out` i `out-snapshot`.
+**Note:** `lab/docker/out-snapshot/network/` contains the internal lab configuration and private *synthetic* keys. Do not publish that folder. The repository's `.gitignore` excludes `out` and `out-snapshot`.
 
 ---
 
-## 11. Najčešće greške i rešenja
+## 11. Common errors and solutions
 
-| Problem / poruka | Uzrok i postupak |
+| Problem / message | Cause and what to do |
 |---|---|
-| `python` / `py` nije prepoznat | Instalirajte Python 3.10+, proverite PATH, otvorite novi terminal. Na Linux-u koristite `python3` za kreiranje venv-a. |
-| `No module named flightcheck` | Niste u odgovarajućem Python okruženju ili niste instalirali projekat: pokrenite `python -m pip install -e ".[test]"` iz foldera sa `pyproject.toml`. |
-| `running scripts is disabled` na Windows-u | `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` samo za trenutni prozor, ili koristite `.\.venv\Scripts\python.exe` bez aktivacije. |
-| `docker` nije prepoznat | Instalirajte/pokrenite Docker Desktop (Windows) ili Docker Engine (Linux). |
-| `Cannot connect to the Docker daemon` | Docker Desktop nije pokrenut ili Linux Docker servis nije aktivan / nemate dozvolu. |
-| `docker compose` ne radi, a `docker-compose` radi | Potrebna je **Compose v2** verzija sa komandama `docker compose ...` (bez crtice). |
-| `network overlaps` ili konflikti subnet-a | Zaustavite prethodni bootstrap ili glavni eksperiment sa `docker compose ... down`. Po potrebi proverite druge Docker mreže koje koriste `10.53.0.0/24`. |
-| `port 53 already in use` | Drugi DNS servis zauzima lokalni port; u isporučenom izolovanom Docker Compose-u port 53 se ne objavljuje hostu. Proverite da slučajno ne koristite zaseban host-mode lab. |
-| `CHOOSE-A-KEY is not a key` | Očekivana poruka prilikom prvog pokušaja generisanja plana. Zamenite placeholder punim ID-om `(zsk)` ili `(ksk)` iz poruke. |
-| `start is before the snapshot was taken` | `start` u `inputs.yaml` postavite nakon `collected_at` iz snapshot-a. |
-| `signature expires` ili neočekivan `UNSAFE` | Proverite važenje postojećih RRSIG potpisa, vreme `start` i da li je trenutak zamene previše daleko od prikupljanja snapshot-a. |
-| `SAFE for the sampled records only`, kod `3` | Normalno za običan snapshot. Model nije video celu zonu, pa ne tvrdi globalnu bezbednost. |
-| AXFR `REFUSED` | Server nije dozvolio prenos vašem klijentu. U bootstrap-u koristite namenski `snapshot-axfr` servis; ne pokušavajte da zaobiđete ograničenje. |
-| AXFR je `partial` iako je prenos sa jednog servera uspeo | Nije potvrđena konzistentnost svih potrebnih servera ili roditeljski DS; pogledajte `transfer.servers`, `cross_server`, `warnings`. |
-| `Permission denied` u `out-snapshot` na Linux-u | Docker može napraviti fajlove u vlasništvu `root`. Nakon gašenja kontejnera, ako posedujete mašinu: `sudo chown -R "$(id -u):$(id -g)" lab/docker/out-snapshot lab/docker/out`. |
-| `report.html` ne postoji | Proverite `docker compose ps -a` i `docker compose logs --tail=100 probe`; moguće je da se probe nije završio. |
-| `report.html` prikazuje rezultate prethodnog testa | Obrišite stare `report.html`/`probe.json` pre novog `up` i sačuvajte svaki rezultat pod novim imenom. |
-| `SERVFAIL` u lošem planu | To može biti **očekivani eksperimentalni rezultat**, a ne greška sistema. Uporedite vreme i broj sa predikcijom. |
-| PowerShell prikazuje `←[1m` | To su ANSI kodovi boja iz izlaza. Po potrebi koristite globalnu opciju `python -m flightcheck --no-color check ...`. |
+| `python` / `py` is not recognized | Install Python 3.10+, check PATH, open a new terminal. On Linux use `python3` to create the venv. |
+| `No module named flightcheck` | You are not in the right Python environment or have not installed the project: run `python -m pip install -e ".[test]"` from the folder with `pyproject.toml`. |
+| `running scripts is disabled` on Windows | `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` for the current window only, or use `.\.venv\Scripts\python.exe` without activation. |
+| `docker` is not recognized | Install/start Docker Desktop (Windows) or Docker Engine (Linux). |
+| `Cannot connect to the Docker daemon` | Docker Desktop is not running, or the Linux Docker service is not active / you have no permission. |
+| `docker compose` does not work but `docker-compose` does | You need **Compose v2**, with `docker compose ...` commands (no hyphen). |
+| `network overlaps` or subnet conflicts | Stop the previous bootstrap network or main experiment with `docker compose ... down`. If needed, check for other Docker networks using `10.53.0.0/24`. |
+| `port 53 already in use` | Another DNS service is using the local port; the bundled isolated Docker Compose setup does not publish port 53 to the host. Make sure you are not using a separate host-mode lab by mistake. |
+| `CHOOSE-A-KEY is not a key` | Expected message on the first attempt to generate a plan. Replace the placeholder with the full `(zsk)` or `(ksk)` ID from the message. |
+| `start is before the snapshot was taken` | Set `start` in `inputs.yaml` after `collected_at` in the snapshot. |
+| `signature expires` or an unexpected `UNSAFE` | Check the validity of the existing RRSIG signatures, the `start` time, and whether the swap is too far from when the snapshot was collected. |
+| `SAFE for the sampled records only`, code `3` | Normal for an ordinary snapshot. The model has not seen the whole zone, so it does not claim global safety. |
+| AXFR `REFUSED` | The server did not allow the transfer to your client. In the bootstrap network use the dedicated `snapshot-axfr` service; do not try to bypass the restriction. |
+| AXFR is `partial` even though the transfer from one server succeeded | Consistency across all required servers, or the parent DS, was not confirmed; see `transfer.servers`, `cross_server`, `warnings`. |
+| `Permission denied` in `out-snapshot` on Linux | Docker can create files owned by `root`. After the containers are stopped, if you own the machine: `sudo chown -R "$(id -u):$(id -g)" lab/docker/out-snapshot lab/docker/out`. |
+| `report.html` does not exist | Check `docker compose ps -a` and `docker compose logs --tail=100 probe`; the probe may not have finished. |
+| `report.html` shows the results of a previous test | Delete the old `report.html`/`probe.json` before a new `up`, and save each result under a new name. |
+| `SERVFAIL` with a bad plan | This can be **the expected experimental result**, not a system error. Compare the time and count with the prediction. |
+| PowerShell shows `←[1m` | These are ANSI color codes in the output. If needed, use the global option `python -m flightcheck --no-color check ...`. |
 
-**Dodatna Docker dijagnostika — iz `lab/docker`:**
+**More Docker diagnostics — from `lab/docker`:**
 
 ```bash
 docker compose ps -a
@@ -880,12 +885,12 @@ docker compose logs --tail=100 ns1
 
 ---
 
-## 12. Struktura projekta, ograničenja i bezbednost
+## 12. Project structure, limitations and security
 
-### Glavni folderi
+### Main folders
 
 ```text
-DNSSEC-FlightCheck/
+dnssec-flightcheck/
 ├── flightcheck/                  # Python CLI, snapshot, AXFR, plan, model, fix
 │   ├── cli.py
 │   ├── snapshot.py
@@ -893,65 +898,66 @@ DNSSEC-FlightCheck/
 │   ├── planbuilder.py
 │   ├── simulator.py
 │   ├── fixer.py
-│   └── lab/                      # DNS serveri, resolveri, mrežni probe
-├── scenarios/                   # unapred definisani dobri i loši planovi
+│   └── lab/                      # DNS servers, resolvers, network probe
+├── scenarios/                   # predefined good and bad plans
 ├── lab/docker/
-│   ├── docker-compose.yml       # puni Docker eksperiment
-│   ├── docker-compose.bootstrap.yml  # stabilna zona za snapshot
+│   ├── docker-compose.yml       # the full Docker experiment
+│   ├── docker-compose.bootstrap.yml  # stable zone for the snapshot
 │   ├── bootstrap/bank-test.yaml
 │   ├── inputs-zsk.example.yaml
-│   ├── out/                      # rezultati eksperimenta (generiše se)
-│   └── out-snapshot/             # snapshot/inputs/plan (generiše se)
-├── tests/                       # automatizovani testovi
-├── docs/REFERENCE.md            # opis plana, modela i parametara
-├── docs/SNAPSHOT-WORKFLOW.md    # dodatni detalji snapshot toka
+│   ├── out/                      # experiment results (generated)
+│   └── out-snapshot/             # snapshot/inputs/plan (generated)
+├── tests/                       # automated tests
+├── docs/REFERENCE.md            # plan, model and parameter reference
+├── docs/SNAPSHOT-WORKFLOW.md    # more detail on the snapshot workflow
 ├── pyproject.toml
 └── README.md
 ```
 
-### Granice validnosti rezultata
+### Limits of the results
 
-- `check` i `fix` daju procenu prema **modelu i pretpostavkama administratora**. Ne garantuju ishod svakog produkcijskog resolvera.
-- Običan snapshot je delimičan. AXFR može dati potpun inventar prenete zone, ali **ne dokazuje kriptografsku validnost svih potpisa niti stanje svih servera van onih koji su testirani**.
-- AXFR prikuplja i dodatne RRset-ove, ali Plan Builder ne modeluje automatski sve vrste podataka koje postoje u DNS zoni; pročitajte `docs/SNAPSHOT-WORKFLOW.md` za detalje o `rrsets`, `denial_rrsets` i `unsigned_rrsets`.
-- Docker laboratorija koristi **sintetičke ključeve i potpise**, komprimuje vreme i reprodukuje vremenske odnose i potpisivanje, a ne identičnu produkcijsku DNS zonu.
-- Model ne obuhvata svako moguće ponašanje resolvera, obnovu potpisa i sve DNSSEC rubne slučajeve.
-- Nikada nemojte automatski izvršavati predloženi raspored u produkciji bez provere od strane administratora.
+- `check` and `fix` give an estimate based on **the model and the administrator's assumptions**. They do not guarantee the outcome for every production resolver.
+- An ordinary snapshot is partial. AXFR can give a complete inventory of the transferred zone, but **it does not prove the cryptographic validity of all signatures or the state of servers other than the ones tested**.
+- AXFR also collects extra RRsets, but the Plan Builder does not automatically model every kind of data a DNS zone can hold; read `docs/SNAPSHOT-WORKFLOW.md` for details on `rrsets`, `denial_rrsets` and `unsigned_rrsets`.
+- The Docker lab uses **synthetic keys and signatures**, compresses time, and reproduces timing relationships and signing, not an identical production DNS zone.
+- The model does not cover every possible resolver behavior, signature refresh and every DNSSEC edge case.
+- Never execute a suggested schedule automatically in production without review by an administrator.
 
-### Bezbednosna pravila
+### Security rules
 
-- Koristite AXFR **isključivo na serverima na kojima imate izričitu dozvolu za prenos zone**.
-- Nikada ne unosite privatne DNSSEC ključeve u `inputs.yaml` ili Git repozitorijum.
-- TSIG tajne čuvajte odvojeno; opcioni `--tsig-file` ne sme završiti u javnom repozitorijumu.
-- Ne postavljajte generisane privatne laboratorijske ključeve iz `out-snapshot/network/` na internet.
+- Use AXFR **only on servers where you have explicit permission to transfer the zone**.
+- Never put private DNSSEC keys in `inputs.yaml` or in a Git repository.
+- Keep TSIG secrets separate; the optional `--tsig-file` must not end up in a public repository.
+- Do not put the generated private lab keys from `out-snapshot/network/` on the Internet.
 
-### Dalja dokumentacija
+### Further documentation
 
-- [Detaljan opis komandi, modela i YAML polja](docs/REFERENCE.md)
-- [Snapshot-driven postupak i AXFR](docs/SNAPSHOT-WORKFLOW.md)
-- [Primeri HTML izveštaja](examples/)
-- [Gotovi scenariji](scenarios/)
+- [Quick start: snapshot → plan → check/fix → Docker](QUICKSTART.md)
+- [Detailed description of commands, models and YAML fields](docs/REFERENCE.md)
+- [Snapshot-driven workflow and AXFR](docs/SNAPSHOT-WORKFLOW.md)
+- [Example HTML reports](examples/)
+- [Ready-made scenarios](scenarios/)
 
 ---
 
-**Preporučeni redosled za prvi susret sa projektom:**
+**Recommended order for a first look at the project:**
 
-1. Instalirajte Python i projekat (poglavlje 2).
-2. Pokrenite `check` i `fix` bez Docker-a (poglavlje 3).
-3. Pokrenite Docker test gotovog scenarija (poglavlje 4).
-4. Prikupite običan i AXFR snapshot (poglavlje 5).
-5. Napravite plan iz snapshot-a, namerno ga pokvarite i ispravite (poglavlja 6–7).
-6. Uporedite `report-bad.html` i `report-fixed.html` iz Docker-a (poglavlje 8).
+1. Install Python and the project (chapter 2).
+2. Run `check` and `fix` without Docker (chapter 3).
+3. Run the Docker test of a ready-made scenario (chapter 4).
+4. Collect an ordinary and an AXFR snapshot (chapter 5).
+5. Build a plan from the snapshot, break it on purpose and fix it (chapters 6–7).
+6. Compare `report-bad.html` and `report-fixed.html` from Docker (chapter 8).
 
-**FlightCheck je alat za planiranje i eksperimentalnu proveru — ne za automatsko menjanje DNSSEC konfiguracije u produkciji.**
+**FlightCheck is a tool for planning and experimental verification — not for changing DNSSEC configuration automatically in production.**
 
-## Autori i licenca
+## Authors and license
 
-Projekat je napravio tim „Penguins of Madagascar“:
+The project was built by the team "Penguins of Madagascar":
 
 - Emilija Mišić ([@emilijamisic003-ops](https://github.com/emilijamisic003-ops))
 - Strahinja Miljković ([@struja125](https://github.com/struja125))
 - Minja Cvetković ([@minjacvetkovic](https://github.com/minjacvetkovic))
 - Nikola Stanković ([@nstankovic1500](https://github.com/nstankovic1500))
 
-Kod je objavljen pod [MIT licencom](LICENSE). Softver se daje „takav kakav jeste“, bez garancije; pogledajte i [DISCLAIMER.md](DISCLAIMER.md) i [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+The code is released under the [MIT License](LICENSE). The software is provided "as is", without warranty; see also [DISCLAIMER.md](DISCLAIMER.md) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

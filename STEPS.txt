@@ -5,9 +5,10 @@ You need Python 3.10 or newer. Type the commands in PowerShell.
 On macOS or Linux, see the note under step 2.
 
 
-1. Go to the project folder
+1. Get the project and go to its folder
 
-   cd C:\Users\Struja\Desktop\dnssec-flightcheck-real-resolvers-lts\dnssec-flightcheck-real-resolvers
+   git clone https://github.com/struja125/dnssec-flightcheck.git
+   cd dnssec-flightcheck
 
 
 2. Install (first time only)

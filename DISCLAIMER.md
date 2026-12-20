@@ -33,7 +33,12 @@ Ova izjava ne isključuje niti ograničava odgovornost koja se po merodavnom pra
 unapred isključiti ili ograničiti, kao što je odgovornost za štetu prouzrokovanu namerno ili
 krajnjom nepažnjom.
 
-### 4. Komponente trećih lica
+### 4. Licenca
+
+Projekat je objavljen pod MIT licencom ([LICENSE](LICENSE)). Ova izjava dopunjuje odricanje od
+garancije i odgovornosti iz te licence i ne ograničava prava koja licenca daje.
+
+### 5. Komponente trećih lica
 
 Projekat koristi open source biblioteke i alate koji se distribuiraju pod sopstvenim
 licencama. Spisak komponenti, licenci i obaveza nalazi se u
@@ -73,7 +78,12 @@ This disclaimer does not exclude or limit any liability that cannot be excluded 
 in advance under applicable law, such as liability for damage caused intentionally or by
 gross negligence.
 
-### 4. Third-party components
+### 4. License
+
+The project is released under the MIT License ([LICENSE](LICENSE)). This disclaimer adds to the
+warranty and liability disclaimer in that license and does not limit the rights the license grants.
+
+### 5. Third-party components
 
 The project uses open source libraries and tools that are distributed under their own
 licenses. The list of components, licenses and obligations is in

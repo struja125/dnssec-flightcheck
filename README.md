@@ -6,6 +6,8 @@ FlightCheck analizira predložene trenutke objavljivanja, zamene i uklanjanja DN
 
 Program **ne menja javni DNS**, ne zahteva privatne ključeve postojeće zone i nije alat za automatsko izvršavanje rollover-a u produkciji.
 
+> **Licenca:** MIT, pogledajte [LICENSE](LICENSE).
+>
 > **Napomena:** delovi koda napisani su uz pomoć AI alata. Softver se daje „takav kakav jeste“, bez garancije, i koristi se na sopstvenu odgovornost. Pogledajte [DISCLAIMER.md](DISCLAIMER.md) i spisak korišćenih open source komponenti u [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 > **Za prvi put:** dovoljno je instalirati Python i izvršiti poglavlje [Prvi test za 2 minuta](#3-prvi-test-za-2-minuta-bez-docker-a). Za pravi mrežni demo sa Unbound/BIND resolverima instalirajte i Docker.
@@ -942,3 +944,14 @@ DNSSEC-FlightCheck/
 6. Uporedite `report-bad.html` i `report-fixed.html` iz Docker-a (poglavlje 8).
 
 **FlightCheck je alat za planiranje i eksperimentalnu proveru — ne za automatsko menjanje DNSSEC konfiguracije u produkciji.**
+
+## Autori i licenca
+
+Projekat je napravio tim „Penguins of Madagascar“:
+
+- Emilija Mišić ([@emilijamisic003-ops](https://github.com/emilijamisic003-ops))
+- Strahinja Miljković ([@struja125](https://github.com/struja125))
+- Minja Cvetković ([@minjacvetkovic](https://github.com/minjacvetkovic))
+- Nikola Stanković ([@nstankovic1500](https://github.com/nstankovic1500))
+
+Kod je objavljen pod [MIT licencom](LICENSE). Softver se daje „takav kakav jeste“, bez garancije; pogledajte i [DISCLAIMER.md](DISCLAIMER.md) i [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
